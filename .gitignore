@@ -1,0 +1,55 @@
+# PlatformIO build artifacts
+.pio/
+.pioenvs/
+.piolibdeps/
+.clang_commands.json
+compile_commands.json
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python bytecode and virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# Compiled test binaries and logs
+*.exe
+*.out
+*.obj
+*.o
+*.log
+
+# Archives (generated release bundles are kept outside git history)
+*.zip
+*.tar.gz
+
+# Secrets / local environment files
+.env
+.env.*
+secrets.h
+credentials.json
+*.pem
+*.key
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+*.bak
+
+# Edge Impulse model exports (uncomment below if you prefer not to commit large model bundles)
+# firmware/esp32_camera/lib/ei-*/
