@@ -2,15 +2,24 @@
 
 #include <Arduino.h>
 #include <Wire.h>
-#include <Adafruit_GFX.h>
-#include <Adafruit_SSD1306.h>
+#include "SSD1306Ascii.h"
+#include "SSD1306AsciiWire.h"
 #include "config.h"
 
 namespace safeopen {
 
 namespace {
-Adafruit_SSD1306 g_oled(cfg::OLED_WIDTH, cfg::OLED_HEIGHT, &Wire, cfg::OLED_RESET_PIN);
+
+// Zero-framebuffer SSD1306 I2C driver (uses no 1024-byte heap allocation,
+// keeping ATmega328P SRAM headroom safe alongside Servo + SoftwareSerial).
+SSD1306AsciiWire g_oled;
+
+bool probeI2cDevice(uint8_t address) {
+    Wire.beginTransmission(address);
+    return Wire.endTransmission() == 0;
 }
+
+}  // namespace
 
 StatusDisplay::StatusDisplay()
     : available_(false),
@@ -25,21 +34,24 @@ bool StatusDisplay::begin() {
     }
 
     Wire.begin();
-    if (!g_oled.begin(SSD1306_SWITCHCAPVCC, cfg::OLED_I2C_ADDRESS)) {
+    Wire.setClock(400000L);
+
+    if (!probeI2cDevice(cfg::OLED_I2C_ADDRESS)) {
         available_ = false;
         return false;
     }
 
-    available_ = true;
-    g_oled.clearDisplay();
-    g_oled.setTextColor(SSD1306_WHITE);
-    g_oled.setTextSize(2);
-    g_oled.setCursor(14, 14);
-    g_oled.println(F("SAFEOPEN"));
-    g_oled.setTextSize(1);
-    g_oled.setCursor(10, 40);
-    g_oled.println(F("Initializing..."));
-    g_oled.display();
+    g_oled.begin(&Adafruit128x64, cfg::OLED_I2C_ADDRESS);
+    g_oled.setFont(System5x7);
+    g_oled.clear();
+    g_oled.set2X();
+    g_oled.setCursor(16, 1);
+    g_oled.print(F("SAFEOPEN"));
+    g_oled.set1X();
+    g_oled.setCursor(12, 5);
+    g_oled.print(F("Initializing..."));
+
+    available_   = true;
     lastRefreshMs_ = millis();
     return true;
 }
@@ -64,61 +76,59 @@ void StatusDisplay::update(uint32_t nowMs, const DisplayContext& ctx) {
 }
 
 void StatusDisplay::render(const DisplayContext& ctx) {
-    g_oled.clearDisplay();
-    g_oled.setTextColor(SSD1306_WHITE);
+    g_oled.clear();
+    g_oled.setFont(System5x7);
 
-    // Inverted header banner showing primary safety state
-    g_oled.fillRect(0, 0, cfg::OLED_WIDTH, 16, SSD1306_WHITE);
-    g_oled.setTextColor(SSD1306_BLACK, SSD1306_WHITE);
-    g_oled.setTextSize(1);
-    g_oled.setCursor(4, 4);
-
+    // Row 0: Prominent primary state banner (2x scale, 10 chars wide max fits 128 px)
+    g_oled.set2X();
+    g_oled.setCursor(0, 0);
     switch (ctx.decision.state) {
         case SafetyState::SAFE:
-            g_oled.print(F("STATE: SAFE"));
+            g_oled.print(F("SAFE"));
             break;
         case SafetyState::WARNING:
-            g_oled.print(F("STATE: WARNING!"));
+            g_oled.print(F("WARNING!"));
             break;
         case SafetyState::DANGER:
-            g_oled.print(F("STATE: DANGER!!"));
+            g_oled.print(F("DANGER!!"));
             break;
         case SafetyState::CAUTION_DEGRADED:
-            g_oled.print(F("STATE: DEGRADED"));
+            g_oled.print(F("DEGRADED"));
             break;
         case SafetyState::INIT:
         default:
-            g_oled.print(F("STATE: INIT"));
+            g_oled.print(F("INIT..."));
             break;
     }
 
-    // Passenger-facing primary instruction line
-    g_oled.setTextColor(SSD1306_WHITE, SSD1306_BLACK);
-    g_oled.setCursor(0, 20);
+    // Row 2: Passenger-facing action instruction
+    g_oled.set1X();
+    g_oled.setCursor(0, 2);
     switch (ctx.decision.state) {
         case SafetyState::SAFE:
-            g_oled.println(F("CLEAR - DOOR UNLOCKED"));
+            g_oled.print(F("CLEAR - DOOR UNLOCKED"));
             break;
         case SafetyState::WARNING:
-            g_oled.println(F("CHECK TRAFFIC! HOLD"));
+            g_oled.print(F("CHECK TRAFFIC! HOLD"));
             break;
         case SafetyState::DANGER:
-            g_oled.println(F("STOP! DOOR LOCKED"));
+            g_oled.print(F("STOP! DOOR LOCKED"));
             break;
         case SafetyState::CAUTION_DEGRADED:
-            g_oled.println(F("SENSOR FAULT: CAUTION"));
+            g_oled.print(F("SENSOR FAULT: CAUTION"));
             break;
         case SafetyState::INIT:
         default:
-            g_oled.println(F("SELF-CHECK IN PROG."));
+            g_oled.print(F("SELF-CHECK IN PROG."));
             break;
     }
 
-    // Divider line
-    g_oled.drawFastHLine(0, 31, cfg::OLED_WIDTH, SSD1306_WHITE);
+    // Row 3: Visual separator
+    g_oled.setCursor(0, 3);
+    g_oled.print(F("---------------------"));
 
-    // Ultrasonic distance readout
-    g_oled.setCursor(0, 35);
+    // Row 4: Filtered ultrasonic distance
+    g_oled.setCursor(0, 4);
     g_oled.print(F("Dist: "));
     if (ctx.ultrasonicValid) {
         g_oled.print(static_cast<int>(ctx.distanceCm));
@@ -127,8 +137,8 @@ void StatusDisplay::render(const DisplayContext& ctx) {
         g_oled.print(F("INVALID"));
     }
 
-    // Vision status readout
-    g_oled.setCursor(0, 45);
+    // Row 5: Vision & inference telemetry summary
+    g_oled.setCursor(0, 5);
     g_oled.print(F("Cam:"));
     g_oled.print(cameraStatusToString(ctx.cameraStatus));
     g_oled.print(F(" AI:"));
@@ -143,16 +153,18 @@ void StatusDisplay::render(const DisplayContext& ctx) {
         g_oled.print(inferenceStatusToString(ctx.inferenceStatus));
     }
 
-    // Door actuator & reason summary
-    g_oled.setCursor(0, 55);
+    // Row 6: Servo angle & lock command
+    g_oled.setCursor(0, 6);
     g_oled.print(ctx.decision.lockCommand == LockCommand::LOCKED_RESTRICTED
-                     ? F("LOCK:")
-                     : F("OPEN:"));
+                     ? F("DOOR: LOCKED   (")
+                     : F("DOOR: UNLOCKED ("));
     g_oled.print(ctx.servoAngleDeg);
-    g_oled.print(F("d "));
-    g_oled.print(reasonCodeToString(ctx.decision.reason));
+    g_oled.print(F("d)"));
 
-    g_oled.display();
+    // Row 7: Decision reason code
+    g_oled.setCursor(0, 7);
+    g_oled.print(F("Why: "));
+    g_oled.print(reasonCodeToString(ctx.decision.reason));
 }
 
 }  // namespace safeopen
